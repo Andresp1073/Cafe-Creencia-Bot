@@ -1,0 +1,404 @@
+// Prisma schema - Cafe Creencia
+// Fase 2: modelo de datos inicial (catalogo, clientes, pedidos y notificaciones).
+// Decisiones de diseno documentadas en docs/reports/FASE_02_INFORME.md.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum UserRole {
+  ADMIN
+  STAFF
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  READY
+  OUT_FOR_DELIVERY
+  DELIVERED
+  REJECTED
+  CANCELLED
+}
+
+enum DeliveryMethod {
+  PICKUP
+  DELIVERY
+}
+
+enum NotificationChannel {
+  TELEGRAM
+}
+
+enum NotificationType {
+  ORDER_CREATED
+  ORDER_STATUS_CHANGED
+}
+
+enum NotificationStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+}
+
+enum StockMovementType {
+  INITIAL
+  RESTOCK
+  ADJUSTMENT
+  ORDER
+  ORDER_CANCEL
+}
+
+// ---------------------------------------------------------------------------
+// Administracion
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique
+  passwordHash String
+  role         UserRole  @default(STAFF)
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  stockMovements StockMovement[]
+  sessions       Session[]
+
+  @@index([role])
+  @@index([isActive])
+}
+
+model Session {
+  id         String    @id @default(uuid())
+  userId     String
+  csrfToken  String
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ---------------------------------------------------------------------------
+// Clientes
+// ---------------------------------------------------------------------------
+
+model Customer {
+  id                    String    @id @default(cuid())
+  telegramId            String?   @unique
+  telegramUsername      String?
+  name                  String?
+  phone                 String?
+  email                 String?
+  notes                 String?
+  deliveryAddress       String?
+  deliveryCity          String?
+  isActive              Boolean   @default(true)
+  dataConsentAcceptedAt DateTime?
+  dataConsentSource     String?
+  dataConsentVersion    String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  addresses Address[]
+  orders    Order[]
+  cart      Cart?
+
+  @@index([telegramId])
+  @@index([phone])
+  @@index([isActive])
+}
+
+// Carrito persistente del cliente de Telegram. La API es la unica fuente de
+// verdad: los precios y la disponibilidad se revalidan al crear el pedido.
+model Cart {
+  id         String   @id @default(cuid())
+  customerId String   @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  customer Customer   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  items    CartItem[]
+
+  @@index([updatedAt])
+}
+
+model CartItem {
+  id        String   @id @default(cuid())
+  cartId    String
+  variantId String
+  quantity  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cart    Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, variantId])
+  @@index([cartId])
+  @@index([variantId])
+}
+
+model Address {
+  id            String   @id @default(cuid())
+  customerId    String
+  label         String?
+  recipientName String?
+  phone         String?
+  line1         String
+  line2         String?
+  city          String
+  state         String?
+  postalCode    String?
+  country       String?
+  reference     String?
+  isDefault     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orders   Order[]
+
+  @@index([customerId])
+  @@index([isDefault])
+}
+
+// ---------------------------------------------------------------------------
+// Catalogo
+// ---------------------------------------------------------------------------
+
+model Product {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  imageUrl    String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  variants ProductVariant[]
+
+  @@index([isActive])
+}
+
+model Flavor {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  variants ProductVariant[]
+
+  @@index([isActive])
+}
+
+model Presentation {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  weightGrams Int
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  variants ProductVariant[]
+
+  @@index([isActive])
+  @@index([weightGrams])
+}
+
+// Combinacion comercializable: producto + sabor + presentacion.
+// El dinero se almacena en unidades enteras menores (centavos), nunca float.
+model ProductVariant {
+  id             String   @id @default(cuid())
+  productId      String
+  flavorId       String
+  presentationId String
+  sku            String?  @unique
+  priceCents     Int
+  // null = stock no gestionado; valor >= 0 = unidades disponibles.
+  stock          Int?
+  isAvailable    Boolean  @default(true)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  flavor         Flavor          @relation(fields: [flavorId], references: [id], onDelete: Restrict)
+  presentation   Presentation    @relation(fields: [presentationId], references: [id], onDelete: Restrict)
+  orderItems     OrderItem[]
+  cartItems      CartItem[]
+  stockMovements StockMovement[]
+
+  @@unique([productId, flavorId, presentationId])
+  @@index([productId, isActive])
+  @@index([flavorId])
+  @@index([presentationId])
+  @@index([isAvailable, isActive])
+}
+
+// ---------------------------------------------------------------------------
+// Pedidos
+// ---------------------------------------------------------------------------
+
+model Order {
+  id                        String         @id @default(cuid())
+  orderNumber               String         @unique
+  orderDate                 String?
+  dailyNumber               Int?
+  idempotencyKey            String?
+  customerId                String?
+  addressId                 String?
+  status                    OrderStatus    @default(PENDING)
+  deliveryMethod            DeliveryMethod @default(PICKUP)
+  subtotalCents             Int
+  discountCents             Int            @default(0)
+  deliveryFeeCents          Int            @default(0)
+  totalCents                Int
+  paymentMethodCode         String?
+  paymentMethodLabel        String?
+  deliveryName              String?
+  deliveryPhone             String?
+  deliveryAddress           String?
+  deliveryCity              String?
+  deliveryNotes             String?
+  internalNotes             String?
+  placedAt                  DateTime       @default(now())
+  confirmedAt               DateTime?
+  readyAt                   DateTime?
+  outForDeliveryAt          DateTime?
+  deliveredAt               DateTime?
+  rejectedAt                DateTime?
+  cancelledAt               DateTime?
+  cancelledBy               String?
+  cancelReason              String?
+  statusUpdatedByTelegramId String?
+  statusUpdatedByName       String?
+  createdAt                 DateTime       @default(now())
+  updatedAt                 DateTime       @updatedAt
+
+  customer       Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  address        Address?        @relation(fields: [addressId], references: [id], onDelete: SetNull)
+  items          OrderItem[]
+  notifications  Notification[]
+  stockMovements StockMovement[]
+
+  @@unique([customerId, idempotencyKey])
+  @@unique([orderDate, dailyNumber])
+  @@index([status])
+  @@index([customerId])
+  @@index([addressId])
+  @@index([createdAt])
+  @@index([placedAt])
+}
+
+model OrderDailyCounter {
+  orderDate  String   @id
+  lastNumber Int      @default(0)
+  updatedAt  DateTime @updatedAt
+}
+
+// Snapshots comerciales: conservan nombre, sabor, presentacion y precio
+// aunque el producto original se modifique o desactive.
+model OrderItem {
+  id               String   @id @default(cuid())
+  orderId          String
+  variantId        String?
+  productName      String
+  flavorName       String
+  presentationName String
+  sku              String?
+  unitPriceCents   Int
+  quantity         Int
+  lineTotalCents   Int
+  notes            String?
+  createdAt        DateTime @default(now())
+
+  order          Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variant        ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  stockMovements StockMovement[]
+
+  @@index([orderId])
+  @@index([variantId])
+}
+
+// ---------------------------------------------------------------------------
+// Inventario: trazabilidad de entradas, ajustes y consumos por pedido
+// ---------------------------------------------------------------------------
+
+model StockMovement {
+  id              String            @id @default(cuid())
+  variantId       String
+  orderId         String?
+  orderItemId     String?
+  type            StockMovementType
+  // Variacion aplicada al stock. Positiva para entradas/restauraciones,
+  // negativa para consumos o ajustes a la baja.
+  quantity        Int
+  // Puede ser null cuando la variante no tiene control de stock.
+  previousStock   Int?
+  newStock        Int?
+  reason          String?
+  createdByUserId String?
+  createdByName   String?
+  createdAt       DateTime          @default(now())
+
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  order     Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  orderItem OrderItem?     @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+  createdBy User?          @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([variantId, createdAt])
+  @@index([orderId])
+  @@index([orderItemId])
+  @@index([type])
+  @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Notificaciones (registro preparado; el envio por Telegram es de otra fase)
+// ---------------------------------------------------------------------------
+
+model Notification {
+  id                  String              @id @default(cuid())
+  orderId             String?
+  channel             NotificationChannel @default(TELEGRAM)
+  type                NotificationType    @default(ORDER_CREATED)
+  status              NotificationStatus  @default(PENDING)
+  recipient           String?
+  recipientChatId     String?
+  recipientTelegramId String?
+  telegramMessageId   String?
+  dedupeKey           String?
+  payload             Json?
+  errorMessage        String?
+  attempts            Int                 @default(0)
+  sentAt              DateTime?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([dedupeKey])
+}

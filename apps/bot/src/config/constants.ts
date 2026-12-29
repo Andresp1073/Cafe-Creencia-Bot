@@ -1,0 +1,11 @@
+export const PRODUCTS_PAGE_SIZE = 5;
+export const FLAVORS_PAGE_SIZE = 8;
+export const PRESENTATIONS_PAGE_SIZE = 8;
+export const PRICES_PAGE_SIZE = 5;
+export const PRESENTATION_VARIANTS_PAGE_SIZE = 8;
+
+export const MAX_CALLBACK_PAGE = 1000;
+export const MAX_BUTTON_TEXT_LENGTH = 60;
+export const MAX_TELEGRAM_MESSAGE_LENGTH = 4096;
+export const MAX_TELEGRAM_CAPTION_LENGTH = 1024;
+export const MAX_IMAGE_URL_LENGTH = 2000;

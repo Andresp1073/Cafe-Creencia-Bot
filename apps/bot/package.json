@@ -1,0 +1,28 @@
+{
+  "name": "@cafe-creencia/bot",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Bot de Telegram de Cafe Creencia (Telegraf + TypeScript).",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src tests vitest.config.ts",
+    "test": "vitest run",
+    "test:live": "vitest run tests/live",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "dotenv": "18.0.10",
+    "telegraf": "4.16.3",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "5.1.2",
+    "vitest": "5.1.2"
+  }
+}

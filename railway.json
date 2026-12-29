@@ -1,0 +1,6 @@
+{
+  "build": {
+    "builder": "NIXPACKS",
+    "buildCommand": "pnpm install --frozen-lockfile && pnpm --filter @cafe-creencia/database exec prisma generate && pnpm -r build"
+  }
+}

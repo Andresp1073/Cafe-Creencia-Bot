@@ -1,0 +1,41 @@
+{
+  "name": "@cafe-creencia/database",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Paquete compartido de base de datos (Prisma + PostgreSQL).",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "prisma"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "prisma:generate": "dotenv -e ../../.env -- prisma generate",
+    "prisma:format": "prisma format",
+    "migrate:dev": "dotenv -e ../../.env -- prisma migrate dev",
+    "migrate:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
+    "migrate:reset": "dotenv -e ../../.env -- prisma migrate reset",
+    "migrate:status": "dotenv -e ../../.env -- prisma migrate status",
+    "migrate:diff": "dotenv -e ../../.env -- prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script",
+    "studio": "dotenv -e ../../.env -- prisma studio",
+    "seed": "dotenv -e ../../.env -- tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "bcryptjs": "3.0.3"
+  },
+  "devDependencies": {
+    "dotenv-cli": "11.1.0",
+    "prisma": "6.19.3"
+  }
+}
