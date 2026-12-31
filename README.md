@@ -2,6 +2,12 @@
 
 Plataforma de venta de café molido y en grano. Consta de un **bot de Telegram** para los clientes, un **panel administrativo web** para el equipo y una **API REST** central sobre **PostgreSQL + Prisma**, organizada como un monorepo con pnpm.
 
+## Demo
+
+<video src="media/cafe-creencia-demo.mp4" controls playsinline muted width="100%">
+  Tu navegador no soporta video embebido. <a href="media/cafe-creencia-demo.mp4">Ver video de demostración</a>.
+</video>
+
 ---
 
 ## Tabla de contenido
