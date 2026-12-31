@@ -15,8 +15,8 @@ Plataforma de venta de café molido y en grano. Consta de un **bot de Telegram**
 - [Scripts disponibles](#scripts-disponibles)
 - [Módulos de la API](#módulos-de-la-api)
 - [Seguridad](#seguridad)
+- [Tiempo real y límites](#tiempo-real-y-límites)
 - [Pruebas](#pruebas)
-- [Despliegue](#despliegue)
 - [Convenciones](#convenciones)
 - [Estado y hoja de ruta](#estado-y-hoja-de-ruta)
 
@@ -47,26 +47,24 @@ cafe-creencia/
 │   └── database/     # Prisma: esquema, cliente y seed compartidos
 ├── docker/           # Inicialización de PostgreSQL local
 ├── docker-compose.yml
-├── .env.example      # Plantilla de variables de entorno
-├── vercel.json       # Despliegue del frontend
-└── railway.json      # Despliegue de servicios en Railway
+└── .env.example      # Plantilla de variables de entorno
 ```
 
 ### Flujo de componentes
 
 ```
-                       ┌────────────────────┐
-                       │   Telegram (users)  │
-                       └─────────┬──────────┘
-                                 │
-                                 ▼
-                       ┌────────────────────┐        X-Bot-Api-Secret
-                       │  apps/bot (Bot)    │ ────────────────────────┐
-                       └────────────────────┘                         │
-                                                                      ▼
-┌────────────────────┐     HTTPS / mismo origen      ┌──────────────────────────┐
+                        ┌────────────────────┐
+                        │   Telegram (users)  │
+                        └─────────┬──────────┘
+                                  │
+                                  ▼
+                        ┌────────────────────┐        X-Bot-Api-Secret
+                        │  apps/bot (Bot)    │ ────────────────────────┐
+                        └────────────────────┘                         │
+                                                                       ▼
+┌────────────────────┐   cookie cc_session + CSRF   ┌──────────────────────────┐
 │  apps/web (Panel)  │ ────────────────────────────▶ │   apps/api (REST + SSE)  │
-└─────────┬──────────┘   cookie cc_session + CSRF    └────────────┬─────────────┘
+└─────────┬──────────┘                              └────────────┬─────────────┘
           │                                                       │ Prisma
           │◀──────────── eventos SSE /orders/stream ──────────────┤
           │        (recuperación vía GET /admin/orders)           ▼
@@ -75,7 +73,6 @@ cafe-creencia/
                                                         └──────────────────────┘
 ```
 
-- **Un solo origen en producción:** el panel se sirve en Vercel y reenvía `/api/:path*` a la API en Railway, de modo que la cookie `HttpOnly` y las validaciones de `Origin` funcionen sin problemas de sitio cruzado.
 - **Tiempo real:** la API emite eventos `order.created` / `order.updated` por SSE con heartbeat y revalidación de sesión cada 25 s; el panel reintenta con backoff exponencial y, al abrir o reconectar, sincroniza el estado completo con `GET /api/v1/admin/orders` para recuperar cambios perdidos durante la desconexión.
 
 ---
@@ -89,10 +86,9 @@ cafe-creencia/
 | API                 | Express 5, Zod, Pino / pino-http, Helmet, CORS, express-rate-limit, jsonwebtoken, bcryptjs, swagger-ui-express |
 | Bot                 | Telegraf 4, Zod                                                                                                |
 | Panel web           | React 19, Vite 8, Tailwind CSS 3, sileo (iconos/animación)                                                     |
-| Datos               | PostgreSQL 17, Prisma 6.19 (`@prisma/client`, migraciones, seed)                                               |
-| Pruebas             | Vitest 5, Supertest, `node:test` (frontend), Docker Compose para PostgreSQL de pruebas                         |
+| Datos               | PostgreSQL 17, Prisma 6.19 (`@prisma/client`, migraciones, seed), Docker Compose para entorno local            |
+| Pruebas             | Vitest 5, Supertest, `node:test` (frontend)                                                                    |
 | Calidad             | ESLint 10, Prettier 3                                                                                          |
-| Despliegue          | Vercel (frontend), Railway (API y bot), Docker Compose (desarrollo local)                                      |
 
 ---
 
@@ -170,7 +166,7 @@ Plantilla completa en `.env.example`. Grupos principales:
 | Panel         | `VITE_API_BASE_URL` (se incrusta en el bundle en tiempo de compilación)                                         |
 | Seed local    | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_ADMIN_NAME`                                                    |
 
-> `apps/web` y `packages/database` leen `.env` desde la raíz del monorepo. En producción se rechazan valores de ejemplo.
+> `apps/web`, `apps/api` y `packages/database` leen `.env` desde la raíz del monorepo. Con `NODE_ENV=production` se rechazan valores de ejemplo en las variables sensibles.
 
 ---
 
@@ -197,7 +193,7 @@ Plantilla completa en `.env.example`. Grupos principales:
 ## Módulos de la API
 
 - **Autenticación (`/api/v1/auth`):** login, logout, cambio de contraseña y sesión actual. Sesiones revocables almacenadas en `Session`, cookie `cc_session` `HttpOnly`, `SameSite=Strict`, `Path=/api/v1` (`Secure` en producción).
-- **Catálogo público:** productos, presentaciones y sabores activos para el bot.
+- **Catálogo público (`/api/v1/catalog`):** productos, presentaciones y sabores activos para el bot.
 - **Bot (`/api/v1/bot`):** carrito persistente, creación de pedidos y notificaciones, protegido por secreto de servicio.
 - **Administración (`/api/v1/admin`):** resumen, pedidos (listado, detalle, cambio de estado validado), catálogo, inventario, clientes y streaming SSE `/admin/orders/stream`. Requiere rol `ADMIN` o `STAFF`.
 - **Salud:** `/health` y `/health/ready`.
@@ -208,12 +204,20 @@ El panel usa rutas por hash (`#/dashboard`, `#/orders`, `#/products`, `#/flavors
 
 ## Seguridad
 
-- **Sesiones revocables:** cada login crea una `Session`; las peticiones autenticadas validan existencia, expiración, revocación y usuario activo. El logout revoca la sesión; el cambio de contraseña revoca todas y emite una nueva. El SSE se cierra al revocar la sesión.
-- **Sin JWT en el navegador:** el token vive únicamente en la cookie `HttpOnly`; nunca en `localStorage`, `sessionStorage`, `IndexedDB` ni como `Authorization: Bearer`.
-- **CSRF y Origin:** las mutaciones autenticadas exigen `Origin` incluido en `CORS_ORIGINS` y `X-CSRF-Token` (token mantenido solo en memoria). `Origin` ausente o no listado → `403 ORIGIN_NOT_ALLOWED`; token inválido → `403 CSRF_INVALID`.
-- **CSP:** `apps/web/vite.config.ts` inyecta una meta `Content-Security-Policy` solo en el build de producción; el hosting debe enviar además `Content-Security-Policy: frame-ancestors 'none'` y cabeceras como `X-Content-Type-Options: nosniff`. `vercel.json` ya declara estas cabeceras.
+- **Sesiones revocables:** cada login crea una `Session` y firma un JWT (HS256) con `sub` y `sid`; las peticiones autenticadas verifican el token y validan existencia, expiración, revocación y usuario activo en `Session`. El logout revoca la sesión; el cambio de contraseña revoca todas y emite una nueva. El SSE se cierra al revocar la sesión.
+- **Sin JWT en el almacenamiento del navegador:** el token vive únicamente en la cookie `HttpOnly`; nunca en `localStorage`, `sessionStorage`, `IndexedDB` ni como `Authorization: Bearer`. El token CSRF se mantiene solo en memoria del cliente.
+- **CSRF y Origin:** las mutaciones autenticadas exigen `Origin` incluido en `CORS_ORIGINS` y `X-CSRF-Token`. `Origin` ausente o no listado → `403 ORIGIN_NOT_ALLOWED`; token inválido o ausente → `403 CSRF_INVALID`.
+- **CSP y cabeceras:** `apps/web/vite.config.ts` inyecta una meta `Content-Security-Policy` solo en el build de producción; la API aplica `helmet()` en todas las respuestas.
 - **Errores y logs:** las colisiones `P2002` responden `409 UNIQUE_CONSTRAINT` con mensaje genérico; los `404` no reflejan método, ruta ni query; los errores no manejados se registran sin `stack` ni mensaje original.
-- **HTTPS y mismo sitio:** en producción la cookie `Secure` exige HTTPS y `SameSite=Strict` exige panel y API bajo el mismo sitio (mismo origen o dominio registrable).
+- **Cookies en desarrollo:** con `NODE_ENV=development` la cookie no usa `Secure`, lo que permite HTTP en `localhost`; `SameSite=Strict` exige que panel y API estén bajo el mismo sitio.
+
+---
+
+## Tiempo real y límites
+
+- **Proxy de confianza:** `TRUST_PROXY` está vacío por defecto; si se usa un proxy inverso, se deben listar solo IP/CIDR exactos propios (sin `true`, presets ni `/0`). Detalle en `apps/api/src/config/trust-proxy.ts`.
+- **Rate limiting:** límites en memoria con `express-rate-limit` (`MemoryStore`), pensados para una única instancia; para varias réplicas se requiere un almacén compartido. Las respuestas `429` incluyen `Retry-After` y cabeceras `RateLimit` / `RateLimit-Policy`. Detalle en `apps/api/src/lib/rate-limit.ts`.
+- **Streaming SSE (`GET /api/v1/admin/orders/stream`):** máximo 3 conexiones por usuario y 100 por instancia, duración máxima de 30 min, heartbeat y revalidación de sesión cada 25 s, buffer acotado a 256 KiB y cierre si el cliente no drena en 5 s. Devuelve `429 SSE_CONNECTION_LIMIT` (`Retry-After: 10`) y `503 SSE_UNAVAILABLE` (`Retry-After: 30`) durante el apagado. El panel reintenta con backoff exponencial de 3 s a 60 s respetando `Retry-After`, salvo en `401`, y sincroniza pedidos por HTTP al abrir o reconectar.
 
 ---
 
@@ -231,24 +235,6 @@ La base de datos de pruebas se aprovisiona automáticamente con `docker compose 
 
 ---
 
-## Despliegue
-
-### Frontend en Vercel + servicios en Railway (mismo origen)
-
-- **`vercel.json`** declara instalación con lockfile, build de `apps/web`, publicación de `apps/web/dist` y cabeceras HTTP de seguridad. Defina `VITE_API_BASE_URL` con la URL pública de Vercel **antes de compilar** (Vite la incrusta en el bundle y la usa para la CSP).
-- **Rewrite en el panel de Vercel:** redirija `/api/:path*` a la URL de la API en Railway (`vercel.json` no admite variables de entorno en `destination`). `CORS_ORIGINS` de la API debe incluir exactamente el origen de Vercel.
-- **`railway.json`** declara el build compartido (instalación, `prisma generate` y compilación del workspace). Cada servicio define su arranque: API `pnpm --filter @cafe-creencia/api start`, bot `pnpm --filter @cafe-creencia/bot start`. La API escucha `API_PORT` o `PORT` en `API_HOST` (`0.0.0.0`).
-- **Base de datos y secretos:** aprovisionar PostgreSQL, aplicar `prisma migrate deploy`, configurar `NODE_ENV=production`, `DATABASE_URL`, `JWT_SECRET`, `BOT_SERVICE_SECRET` en la API y `BOT_API_SECRET`, `TELEGRAM_BOT_TOKEN`, `API_BASE_URL`, `TELEGRAM_ADMIN_CHAT_ID` en el bot.
-- **Proxy y SSE:** dejar `TRUST_PROXY` vacío salvo que se conozcan los CIDR exactos de los proxies. El timeout de solicitud proxy de Vercel (120 s) requiere una prueba real para confirmar la permanencia del SSE de 30 minutos a través del rewrite.
-
-### Rate limiting y flujo SSE
-
-- `TRUST_PROXY` vacío por defecto; si hay proxy inverso, listar solo IP/CIDR exactos propios (sin `true`, presets ni `/0`).
-- Límites en memoria con `express-rate-limit` (`MemoryStore`): una única instancia; para varias réplicas se requiere almacén compartido. Las respuestas `429` incluyen `Retry-After` y cabeceras `RateLimit` / `RateLimit-Policy`. Detalle en `apps/api/src/lib/rate-limit.ts`.
-- `GET /api/v1/admin/orders/stream`: máximo 3 conexiones por usuario y 100 por instancia, duración máxima de 30 min, heartbeat y revalidación de sesión cada 25 s, buffer acotado a 256 KiB y cierre si el cliente no drena en 5 s. Devuelve `429 SSE_CONNECTION_LIMIT` (`Retry-After: 10`) y `503 SSE_UNAVAILABLE` (`Retry-After: 30`) durante el apagado. El panel reintenta con backoff exponencial de 3 s a 60 s respetando `Retry-After`, salvo en `401`, y sincroniza pedidos por HTTP al abrir o reconectar.
-
----
-
 ## Convenciones
 
 - TypeScript estricto (`tsconfig.base.json`).
@@ -259,14 +245,16 @@ La base de datos de pruebas se aprovisiona automáticamente con `docker compose 
 
 ## Estado y hoja de ruta
 
-| Fase | Contenido                                                          | Estado      |
-| ---- | ------------------------------------------------------------------ | ----------- |
-| 1    | Inicialización y estructura del monorepo                           | Completada  |
-| 2    | Base de datos, API y autenticación                                 | Completada  |
-| 3    | Bot de Telegram informativo                                        | Completada  |
-| 4    | Carrito persistente, pedidos y notificaciones                      | Completada  |
-| 5    | Panel administrativo web                                           | Completada  |
-| 6–9  | Seguridad, sesiones, rate limiting, proxy y despliegue declarativo | Completadas |
-| 10   | Evaluación de viabilidad de SSE y sincronización tras reconexión   | Completada  |
+| Fase | Contenido                                                        | Estado      |
+| ---- | ---------------------------------------------------------------- | ----------- |
+| 1    | Inicialización y estructura del monorepo                         | Completada  |
+| 2    | Base de datos, API y autenticación                               | Completada  |
+| 3    | Bot de Telegram informativo                                      | Completada  |
+| 4    | Carrito persistente, pedidos y notificaciones                    | Completada  |
+| 5    | Panel administrativo web                                         | Completada  |
+| 6–9  | Seguridad, sesiones, rate limiting y proxy                       | Completadas |
+| 10   | Evaluación de viabilidad de SSE y sincronización tras reconexión | Completada  |
 
-**Pendiente para producción:** pagos en línea, automatizaciones adicionales y pruebas reales de despliegue (rewrite/caché de Vercel, cookies `Secure` y permanencia del SSE a través del proxy).
+El despliegue en servicios externos está pendiente de definir. Actualmente esta documentación se centra en la instalación y ejecución del proyecto en entorno local.
+
+**Pendiente:** pagos en línea, automatizaciones adicionales y pruebas de integración en entornos con proxy inverso y cookies `Secure`.
