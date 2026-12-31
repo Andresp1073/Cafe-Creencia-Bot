@@ -4,9 +4,9 @@ Plataforma de venta de café molido y en grano. Consta de un **bot de Telegram**
 
 ## Demo
 
-<video src="media/cafe-creencia-demo.mp4" controls playsinline muted width="100%">
-  Tu navegador no soporta video embebido. <a href="media/cafe-creencia-demo.mp4">Ver video de demostración</a>.
-</video>
+![Demo Café Creencia Bot](media/demo-preview.gif)
+
+[Ver video completo (MP4)](media/cafe-creencia-demo.mp4)
 
 ---
 
